@@ -4,3 +4,5 @@
 
 .eligibility-note{display:block;font-size:10px;color:#91671c;margin-top:6px}.header-right{flex-wrap:wrap}.message.error{padding:16px;font-size:13px}
 .main-nav a{margin-left:0}.main-nav a:first-of-type{margin-left:auto}.main-nav a+a{padding-left:14px}
+.main-nav a.nav-tab{display:block;margin-left:0;padding:19px 30px;font-size:16px;color:#fff}.main-nav a.nav-tab.selected{background:#0b2c6c;box-shadow:inset 0 -4px #52c7ff}.main-nav a.nav-tab+a:not(.nav-tab){margin-left:auto}.embed-note{margin:22px 0 12px;font-size:13px;color:#566d90;line-height:1.6}.embed-frame{display:block;width:100%;height:calc(100vh - 150px);min-height:760px;border:1px solid var(--line);border-radius:8px;background:#fff;margin-bottom:28px}
+@media(max-width:640px){.main-nav a.nav-tab{font-size:13px;padding:16px;white-space:nowrap;flex:1;text-align:center}.embed-frame{min-height:640px}}
