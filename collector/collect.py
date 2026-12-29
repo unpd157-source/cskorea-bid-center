@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -20,7 +21,7 @@ from typing import Any, Iterable
 
 KST = timezone(timedelta(hours=9))
 # The API rejects inquiry periods longer than 7 days (since 2026-11-10).
-MAX_WINDOW = timedelta(days=7)
+MAX_WINDOW = timedelta(days=6)
 OPERATIONS = {
     "services": "getBidPblancListInfoServc02",
     "goods": "getBidPblancListInfoThng02",
@@ -69,7 +70,13 @@ def normalize_item(item: dict[str, Any], category: str) -> dict[str, Any]:
 
 def extract_response(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
     if not isinstance(payload, dict) or not isinstance(payload.get("response"), dict):
-        raise ValueError("Missing API response envelope")
+        # Errors may arrive in another envelope; report only its result fields.
+        for value in payload.values() if isinstance(payload, dict) else ():
+            header = value.get("header") if isinstance(value, dict) else None
+            if isinstance(header, dict) and "resultCode" in header:
+                raise RuntimeError(f"KONEPS API error {header['resultCode']}: {str(header.get('resultMsg'))[:100]}")
+        keys = list(payload)[:5] if isinstance(payload, dict) else type(payload).__name__
+        raise ValueError(f"Missing API response envelope (top-level: {keys})")
     response = payload["response"]
     header = response.get("header")
     if not isinstance(header, dict) or "resultCode" not in header:
@@ -99,6 +106,12 @@ def extract_response(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], int
     return items, total
 
 
+def error_fields(body: str) -> str:
+    """Pick the error code/message tags out of a non-JSON (XML) reply."""
+    found = re.findall(r"<(errMsg|returnAuthMsg|returnReasonCode|resultCode|resultMsg)>([^<]{0,100})<", body)
+    return ", ".join(f"{name}={value}" for name, value in found) or f"not JSON, {len(body)} chars"
+
+
 def request_page(
     base_url: str,
     operation: str,
@@ -124,7 +137,11 @@ def request_page(
     for attempt in range(4):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+                body = response.read().decode("utf-8", errors="replace")
+            try:
+                payload = json.loads(body)
+            except ValueError:
+                raise RuntimeError(error_fields(body)) from None
             extract_response(payload)
             return payload
         except urllib.error.HTTPError as exc:
@@ -135,8 +152,8 @@ def request_page(
             reason = "network timeout or connection failure"
         except RuntimeError as exc:
             reason = str(exc)  # our own message: result code only, no URL
-        except ValueError:
-            reason = "invalid API response"
+        except ValueError as exc:
+            reason = f"invalid API response: {exc}"
         if attempt == 3:
             raise RuntimeError(f"Collection failed from {operation}: {reason}") from None
         print(f"Retry {attempt + 1}/3 for {operation}", flush=True)

@@ -64,5 +64,13 @@ class ReliabilityTests(unittest.TestCase):
         self.assertTrue(all(a[1]==b[0] for a,b in zip(windows,windows[1:])))
         self.assertLessEqual(windows[0][0],since-timedelta(days=1))
 
+    def test_error_reply_reports_code(self):
+        other={'nkoneps.com.response.ResponseError':{'header':{'resultCode':'07','resultMsg':'입력범위값 초과'}}}
+        with self.assertRaisesRegex(RuntimeError,'07'): extract_response(other)
+        response=MagicMock();response.__enter__.return_value.read.return_value=b'<r><returnReasonCode>22</returnReasonCode></r>'
+        with patch('urllib.request.urlopen',return_value=response),patch('time.sleep'):
+            with self.assertRaisesRegex(RuntimeError,'returnReasonCode=22'):
+                request_page('https://example.com','test','dummy',1,100,datetime.now(),datetime.now(),1)
+
     def test_rejects_broken_notice(self):
         with self.assertRaises(ValueError):validate_document({'meta':{'source':'KONEPS OpenAPI','generatedAt':'2026-10-08T00:00:00+00:00','count':1},'notices':[{'id':'x'}]})
