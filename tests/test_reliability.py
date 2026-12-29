@@ -4,9 +4,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import patch, MagicMock
-from collector.collect import extract_response, request_page, main, apply_filters, normalize_item
+from collector.collect import extract_response, request_page, main, apply_filters, normalize_item, collect_live
 from scripts.validate_data import validate_document
 
 class ReliabilityTests(unittest.TestCase):
@@ -52,6 +52,17 @@ class ReliabilityTests(unittest.TestCase):
         result,_=apply_filters([n],cfg)
         self.assertEqual(result[0]['matches']['groupIds'],['nationwide'])
         self.assertIn('확인 필요',result[0]['eligibility'])
+
+    def test_query_windows_are_at_most_7_days_and_cover_outage(self):
+        cfg={'api':{'base_url':'https://example.com','page_size':100,'lookback_hours':720,'timeout_seconds':1},'categories':{'services':True}}
+        payload={'response':{'header':{'resultCode':'00'},'body':{'items':[], 'totalCount':0}}}
+        since=datetime.now().astimezone()-timedelta(days=50)
+        with patch('collector.collect.request_page',return_value=payload) as call:
+            list(collect_live(cfg,'dummy',since))
+        windows=[(c.args[5],c.args[6]) for c in call.call_args_list]
+        self.assertTrue(all(e-b<=timedelta(days=7) for b,e in windows))
+        self.assertTrue(all(a[1]==b[0] for a,b in zip(windows,windows[1:])))
+        self.assertLessEqual(windows[0][0],since-timedelta(days=1))
 
     def test_rejects_broken_notice(self):
         with self.assertRaises(ValueError):validate_document({'meta':{'source':'KONEPS OpenAPI','generatedAt':'2026-10-08T00:00:00+00:00','count':1},'notices':[{'id':'x'}]})

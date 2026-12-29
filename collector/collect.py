@@ -19,10 +19,12 @@ from pathlib import Path
 from typing import Any, Iterable
 
 KST = timezone(timedelta(hours=9))
+# The API rejects inquiry periods longer than 7 days (since 2026-11-10).
+MAX_WINDOW = timedelta(days=7)
 OPERATIONS = {
-    "services": "getBidPblancListInfoServc",
-    "goods": "getBidPblancListInfoThng",
-    "construction": "getBidPblancListInfoCnstwk",
+    "services": "getBidPblancListInfoServc02",
+    "goods": "getBidPblancListInfoThng02",
+    "construction": "getBidPblancListInfoCnstwk02",
 }
 
 
@@ -131,8 +133,10 @@ def request_page(
             reason = f"HTTP {exc.code}"
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
             reason = "network timeout or connection failure"
-        except (ValueError, RuntimeError):
-            reason = "invalid API response or API rejection"
+        except RuntimeError as exc:
+            reason = str(exc)  # our own message: result code only, no URL
+        except ValueError:
+            reason = "invalid API response"
         if attempt == 3:
             raise RuntimeError(f"Collection failed from {operation}: {reason}") from None
         print(f"Retry {attempt + 1}/3 for {operation}", flush=True)
@@ -140,32 +144,45 @@ def request_page(
     raise RuntimeError("Collection failed")
 
 
-def collect_live(config: dict[str, Any], service_key: str) -> Iterable[dict[str, Any]]:
+def split_windows(begin: datetime, end: datetime) -> Iterable[tuple[datetime, datetime]]:
+    while begin < end:
+        stop = min(begin + MAX_WINDOW, end)
+        yield begin, stop
+        begin = stop
+
+
+def collect_live(
+    config: dict[str, Any], service_key: str, since: datetime | None = None
+) -> Iterable[dict[str, Any]]:
     api = config["api"]
     end = datetime.now(KST)
     begin = end - timedelta(hours=int(api["lookback_hours"]))
+    if since is not None:
+        # After an outage, also cover everything since the last successful run.
+        begin = min(begin, since.astimezone(KST) - timedelta(days=1))
     page_size = int(api["page_size"])
 
     for category, operation in OPERATIONS.items():
         if not config["categories"].get(category, False):
             continue
-        page_no = 1
-        received = 0
-        while True:
-            payload = request_page(
-                api["base_url"], operation, service_key, page_no, page_size,
-                begin, end, int(api["timeout_seconds"]),
-            )
-            items, total_count = extract_response(payload)
-            for item in items:
-                yield normalize_item(item, category)
-            if not items and received < total_count:
-                raise ValueError("API returned an incomplete page sequence")
-            received += len(items)
-            if received >= total_count:
-                break
-            page_no += 1
-            time.sleep(0.15)
+        for window_begin, window_end in split_windows(begin, end):
+            page_no = 1
+            received = 0
+            while True:
+                payload = request_page(
+                    api["base_url"], operation, service_key, page_no, page_size,
+                    window_begin, window_end, int(api["timeout_seconds"]),
+                )
+                items, total_count = extract_response(payload)
+                for item in items:
+                    yield normalize_item(item, category)
+                if not items and received < total_count:
+                    raise ValueError("API returned an incomplete page sequence")
+                received += len(items)
+                if received >= total_count:
+                    break
+                page_no += 1
+                time.sleep(0.15)
 
 
 def collect_mock(mock_dir: Path, config: dict[str, Any]) -> Iterable[dict[str, Any]]:
@@ -273,7 +290,10 @@ def main() -> int:
             if not service_key:
                 raise ValueError("G2B_SERVICE_KEY is required")
             source = "KONEPS OpenAPI"
-            raw_notices = deduplicate(collect_live(config, service_key))
+            meta = previous.get("meta", {})
+            since = (datetime.fromisoformat(meta["generatedAt"])
+                     if meta.get("source") == source and meta.get("generatedAt") else None)
+            raw_notices = deduplicate(collect_live(config, service_key, since))
             if not raw_notices:
                 raise ValueError("Empty API collection; retaining previous data")
             old_notices = previous.get("notices", []) if previous.get("meta", {}).get("source") == source else []
@@ -302,7 +322,9 @@ def main() -> int:
             atomic_json(args.status, {"state": "error", "attemptedAt": attempted,
                 "message": "나라장터 수집 실패. 마지막 성공 자료를 유지합니다.",
                 "errorType": type(exc).__name__})
-        print(f"Collection failed ({type(exc).__name__}); previous data retained", file=sys.stderr)
+        # RuntimeError messages are built in this module and never contain the key.
+        detail = f": {exc}" if isinstance(exc, RuntimeError) else ""
+        print(f"Collection failed ({type(exc).__name__}{detail}); previous data retained", file=sys.stderr)
         return 1
 
 

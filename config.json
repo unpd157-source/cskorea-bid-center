@@ -1,6 +1,6 @@
 {
   "api": {
-    "base_url": "https://apis.data.go.kr/1230000/ad/BidPublicInfoService",
+    "base_url": "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02",
     "page_size": 100,
     "lookback_hours": 720,
     "timeout_seconds": 60
