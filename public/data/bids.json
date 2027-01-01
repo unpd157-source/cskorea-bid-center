@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generatedAt": "2027-01-01T07:14:26.665492+00:00",
+    "generatedAt": "2027-01-01T16:22:46.582332+00:00",
     "source": "KONEPS OpenAPI",
     "count": 8275,
     "schemaVersion": 2,
@@ -11,7 +11,7 @@
       "ulsan_education": 58,
       "nationwide": 8039
     },
-    "fetchedCount": 22977,
+    "fetchedCount": 22356,
     "retention": "cumulative",
     "coverage": "Keyword-matched services; institution-name rules; eligibility unverified"
   },
